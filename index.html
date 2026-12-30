@@ -34,6 +34,13 @@ canvas{display:block;cursor:crosshair}
 #overlay p{max-width:600px;margin:14px 20px 0;line-height:1.6;opacity:.85;font-size:16px}
 #overlay .keys{margin-top:20px;font-size:14px;letter-spacing:.06em;opacity:.72;line-height:1.9;white-space:pre-line}
 #overlay .go{margin-top:24px;padding:14px 34px;border:1px solid #37f7ff;color:#37f7ff;letter-spacing:.25em;font-size:13px}
+#touch{position:fixed;inset:0;z-index:6;display:none;pointer-events:none}
+body.touch.playing #touch{display:block}
+#stick{position:absolute;left:18px;bottom:26px;width:124px;height:124px;border-radius:50%;border:1px solid #ffffff33;background:#ffffff10;pointer-events:auto;touch-action:none}
+#stick i{position:absolute;left:42px;top:42px;width:40px;height:40px;border-radius:50%;background:#37f7ff55;border:1px solid #37f7ffaa}
+#fireB{position:absolute;right:20px;bottom:28px;width:96px;height:96px;border-radius:50%;border:2px solid #ff5a4d;background:#ff3b4d22;color:#ffd0c8;font:800 13px system-ui;letter-spacing:.08em;pointer-events:auto;touch-action:none}
+#jumpB{position:absolute;right:128px;bottom:40px;width:70px;height:70px;border-radius:50%;border:1px solid #37f7ffaa;background:#37f7ff1c;color:#cdf6ff;font:800 12px system-ui;pointer-events:auto;touch-action:none}
+#reloadB{position:absolute;right:24px;bottom:138px;width:62px;height:62px;border-radius:50%;border:1px solid #ffffff55;background:#ffffff12;color:#eaf6ff;font:800 11px system-ui;pointer-events:auto;touch-action:none}
 </style>
 <script type="importmap">
 {
@@ -62,6 +69,12 @@ canvas{display:block;cursor:crosshair}
 MOUSE aim  ·  CLICK fire  ·  R reload</div>
   <div class="go" id="ovG">CLICK TO DEPLOY</div>
 </div>
+<div id="touch">
+  <div id="stick"><i></i></div>
+  <button id="reloadB">RELOAD</button>
+  <button id="jumpB">JUMP</button>
+  <button id="fireB">FIRE</button>
+</div>
 
 <script type="module">
 import * as THREE from 'three';
@@ -71,10 +84,14 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
+// ---------- touch detection ----------
+const isTouch = (window.matchMedia && matchMedia('(pointer: coarse)').matches) || 'ontouchstart' in window;
+if (isTouch) document.body.classList.add('touch');
+
 // ---------- renderer / scene / camera ----------
 const canvas = document.getElementById('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isTouch ? 1.3 : 1.75));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -106,7 +123,7 @@ scene.add(hemi);
 const moonLight = new THREE.DirectionalLight(0x9bb8ff, 2.0);
 moonLight.position.set(-18, 28, 14);
 moonLight.castShadow = true;
-moonLight.shadow.mapSize.set(2048, 2048);
+moonLight.shadow.mapSize.set(isTouch ? 1024 : 2048, isTouch ? 1024 : 2048);
 Object.assign(moonLight.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30, near: 1, far: 90 });
 moonLight.shadow.bias = -0.0004;
 scene.add(moonLight);
@@ -354,6 +371,60 @@ addEventListener('mousemove', e => {
   player.pitch -= e.movementY * 0.0022;
   player.pitch = Math.max(-1.45, Math.min(1.45, player.pitch));
 });
+
+// ---------- virtual controls (touch) ----------
+const stickEl = document.getElementById('stick'), knobEl = stickEl.querySelector('i');
+const touchMove = { x: 0, y: 0 };
+let stickId = null, lookId = null, lookX = 0, lookY = 0, touchFire = false, touchJump = false;
+
+function stickSet(e) {
+  const r = stickEl.getBoundingClientRect();
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  let dx = e.clientX - cx, dy = e.clientY - cy;
+  const len = Math.hypot(dx, dy), max = 44;
+  if (len > max) { dx = dx / len * max; dy = dy / len * max; }
+  knobEl.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+  touchMove.x = dx / max; touchMove.y = dy / max;
+}
+stickEl.addEventListener('pointerdown', e => {
+  e.preventDefault(); stickId = e.pointerId;
+  try { stickEl.setPointerCapture(e.pointerId); } catch (err) {}
+  stickSet(e);
+});
+stickEl.addEventListener('pointermove', e => { if (e.pointerId === stickId) stickSet(e); });
+const stickEnd = e => {
+  if (e.pointerId === stickId) { stickId = null; touchMove.x = 0; touchMove.y = 0; knobEl.style.transform = ''; }
+};
+stickEl.addEventListener('pointerup', stickEnd);
+stickEl.addEventListener('pointercancel', stickEnd);
+
+canvas.addEventListener('pointerdown', e => {
+  if (state !== 'playing' || e.pointerType === 'mouse') return;
+  lookId = e.pointerId; lookX = e.clientX; lookY = e.clientY;
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+});
+canvas.addEventListener('pointermove', e => {
+  if (e.pointerId !== lookId) return;
+  const dx = e.clientX - lookX, dy = e.clientY - lookY;
+  lookX = e.clientX; lookY = e.clientY;
+  player.yaw -= dx * 0.0052;
+  player.pitch -= dy * 0.0042;
+  player.pitch = Math.max(-1.45, Math.min(1.45, player.pitch));
+});
+const lookEnd = e => { if (e.pointerId === lookId) lookId = null; };
+canvas.addEventListener('pointerup', lookEnd);
+canvas.addEventListener('pointercancel', lookEnd);
+
+const fireB = document.getElementById('fireB'), jumpB = document.getElementById('jumpB'), reloadB = document.getElementById('reloadB');
+fireB.addEventListener('pointerdown', e => {
+  e.preventDefault(); touchFire = true;
+  try { fireB.setPointerCapture(e.pointerId); } catch (err) {}
+});
+const fireEnd = () => { touchFire = false; };
+fireB.addEventListener('pointerup', fireEnd);
+fireB.addEventListener('pointercancel', fireEnd);
+jumpB.addEventListener('pointerdown', e => { e.preventDefault(); touchJump = true; });
+reloadB.addEventListener('pointerdown', e => { e.preventDefault(); startReload(); });
 
 function collideCircle(p, r) {
   for (const s of solids) {
@@ -688,24 +759,25 @@ function hurt(n) {
 function updatePlayer(dt) {
   const sprint = keys.ShiftLeft || keys.ShiftRight;
   const speed = sprint ? 8.4 : 5.3;
-  const f = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + (keys.ArrowUp ? 1 : 0) - (keys.ArrowDown ? 1 : 0);
-  const s = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0);
+  const f = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + (keys.ArrowUp ? 1 : 0) - (keys.ArrowDown ? 1 : 0) - touchMove.y;
+  const s = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0) + touchMove.x;
   const sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
   let vx = (-sin * f + cos * s), vz = (-cos * f - sin * s);
   const len = Math.hypot(vx, vz);
-  if (len > 0) { vx /= len; vz /= len; }
+  const moving = len > 0.12;
+  if (moving) { vx /= len; vz /= len; } else { vx = 0; vz = 0; }
   player.pos.x += vx * speed * dt;
   player.pos.z += vz * speed * dt;
   collideCircle(player.pos, player.radius);
 
-  if (keys.Space && player.onGround) { player.vy = 6.4; player.onGround = false; }
+  if ((keys.Space || touchJump) && player.onGround) { player.vy = 6.4; player.onGround = false; }
+  touchJump = false;
   if (!player.onGround) {
     player.vy -= 19 * dt;
     player.pos.y += player.vy * dt;
     if (player.pos.y <= 0) { player.pos.y = 0; player.vy = 0; player.onGround = true; }
   }
 
-  const moving = len > 0;
   if (moving) {
     footT -= dt;
     if (footT <= 0) { footT = sprint ? 0.28 : 0.4; noiseBurst(0.07, 0.05, 260); }
@@ -717,7 +789,7 @@ function updatePlayer(dt) {
 
 function updateGun(dt) {
   fireCool -= dt;
-  if (mouseDown && fireCool <= 0) tryFire();
+  if ((mouseDown || touchFire) && fireCool <= 0) tryFire();
   if (reloading) {
     reloadT -= dt;
     if (reloadT <= 0) { reloading = false; ammo = MAG; updAmmo(); }
@@ -749,6 +821,10 @@ function updateGun(dt) {
 const overlay = document.getElementById('overlay');
 const ovT = document.getElementById('ovT'), ovP = document.getElementById('ovP'), ovK = document.getElementById('ovK'), ovG = document.getElementById('ovG');
 const KEYS = ovK.textContent;
+if (isTouch) {
+  ovG.textContent = 'TAP TO DEPLOY';
+  ovK.textContent = 'LEFT STICK move  ·  DRAG the view to aim\nFIRE / JUMP / RELOAD buttons on the right';
+}
 
 function showOverlay(title, text, btn) {
   ovT.textContent = title; ovP.textContent = text; ovG.textContent = btn;
@@ -769,12 +845,14 @@ function newGame() {
   ammo = MAG; updAmmo(); reloading = false; fireCool = 0; recoil = 0; kick = 0;
   score = 0; wave = 0; scEl.textContent = 0; wvEl.textContent = 1;
   state = 'playing';
+  document.body.classList.add('playing');
   hideOverlay();
   if (droneGain && AC) droneGain.gain.setTargetAtTime(0.16, AC.currentTime, 1.5);
   startWave();
 }
 function gameOver() {
   state = 'over';
+  document.body.classList.remove('playing');
   mouseDown = false;
   if (document.pointerLockElement === canvas) document.exitPointerLock();
   if (droneGain && AC) droneGain.gain.setTargetAtTime(0.02, AC.currentTime, 0.6);
@@ -784,6 +862,7 @@ function requestLock() {
   ensureAudio();
   if (state === 'menu' || state === 'over') { newGame(); }
   if (state === 'paused') { state = 'playing'; hideOverlay(); }
+  if (isTouch) return;
   if (canvas.requestPointerLock) {
     const p = canvas.requestPointerLock();
     if (p && p.catch) p.catch(() => {});
