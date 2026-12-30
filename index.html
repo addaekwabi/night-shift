@@ -28,6 +28,7 @@ canvas{display:block;cursor:crosshair}
 #banner{position:absolute;left:0;right:0;top:32%;text-align:center;font-size:clamp(28px,7vw,62px);font-weight:900;letter-spacing:.16em;opacity:0;transition:opacity .35s;text-shadow:0 0 30px #37f7ff}
 #banner.on{opacity:1}
 #dmg{position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 130px 34px #ff001a55;opacity:0;transition:opacity .25s;z-index:4}
+#ver{position:fixed;left:10px;top:8px;z-index:7;font-size:10px;letter-spacing:.08em;opacity:.4;pointer-events:none}
 #overlay{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;background:radial-gradient(circle at 50% 40%,#0a1630d9,#02040af5);cursor:pointer;padding:20px}
 #overlay.hidden{display:none}
 #overlay h1{margin:0;font-size:clamp(40px,10vw,92px);font-weight:900;letter-spacing:.12em;color:#eaf6ff;text-shadow:0 0 32px #37f7ff}
@@ -54,6 +55,7 @@ body.touch.playing #touch{display:block}
 <body>
 <canvas id="c"></canvas>
 <div id="dmg"></div>
+<div id="ver">BUILD 5</div>
 <div id="hud">
   <div id="crosshair"></div>
   <div id="hitmark">✕</div>
@@ -85,8 +87,18 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 // ---------- touch detection ----------
-const isTouch = (window.matchMedia && matchMedia('(pointer: coarse)').matches) || 'ontouchstart' in window;
+let isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints || 0) > 0 || (window.matchMedia && matchMedia('(pointer: coarse)').matches);
+function enableTouch() {
+  if (isTouch) return;
+  isTouch = true;
+  document.body.classList.add('touch');
+  const g = document.getElementById('ovG'), k = document.getElementById('ovK');
+  if (g) g.textContent = 'TAP TO DEPLOY';
+  if (k) k.textContent = 'LEFT STICK move  ·  DRAG the view to aim\nFIRE / JUMP / RELOAD buttons on the right';
+}
 if (isTouch) document.body.classList.add('touch');
+window.addEventListener('touchstart', () => enableTouch(), { passive: true });
+window.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') enableTouch(); }, { passive: true });
 
 // ---------- renderer / scene / camera ----------
 const canvas = document.getElementById('c');
@@ -428,11 +440,6 @@ function ensureAudio() {
     try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { AC = null; }
     if (AC) {
       droneGain = AC.createGain(); droneGain.gain.value = 0.0; droneGain.connect(AC.destination);
-      for (const f of [48, 55.5]) {
-        const o = AC.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
-        const g = AC.createGain(); g.gain.value = 0.25;
-        o.connect(g).connect(droneGain); o.start();
-      }
     }
   }
   if (AC && AC.state === 'suspended') AC.resume();
